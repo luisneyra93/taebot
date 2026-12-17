@@ -1,9 +1,10 @@
-export type SaldoClientId = 'cliente33' | 'cliente34';
+export type SaldoClientId = string;
 
 export interface SaldoAsignacionStatus {
   id: SaldoClientId;
   name: string;
   idCliente: number;
+  enabled: boolean;
   running: boolean;
   sentCount: number;
   lastMonto: number | null;

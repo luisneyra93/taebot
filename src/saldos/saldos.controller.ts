@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   NotFoundException,
@@ -29,7 +30,13 @@ export class SaldosController {
 
   @Post(':id/start')
   startOne(@Param('id') id: string) {
-    return this.saldos.start(this.parseId(id));
+    try {
+      return this.saldos.start(this.parseId(id));
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }
 
   @Post(':id/stop')
@@ -38,7 +45,7 @@ export class SaldosController {
   }
 
   private parseId(id: string): SaldoClientId {
-    if (id !== 'cliente33' && id !== 'cliente34') {
+    if (!this.saldos.isKnownClient(id)) {
       throw new NotFoundException(`Cliente no encontrado: ${id}`);
     }
     return id;

@@ -3,27 +3,84 @@ import { ConfigService } from '@nestjs/config';
 import { isAxiosError } from 'axios';
 import { AuthTokenService } from '../auth/auth-token.service';
 import { TaeApiClient } from '../api/tae-api.client';
-import { BotId } from '../config/bots.config';
+import {
+  BotId,
+  listOperationalClienteIds,
+  saldoAuthBotForCliente,
+} from '../config/bots.config';
 import {
   SaldoAsignacionStatus,
   SaldoClientId,
 } from './saldo-asignacion.types';
 
-const TEMPLATES: Record<
-  SaldoClientId,
-  {
-    name: string;
-    botId: BotId;
-    base: Record<string, unknown>;
+type SaldoTemplate = {
+  name: string;
+  botId: BotId;
+  bags: Array<{
+    label: string;
+    idMarca: number;
+    idRegion: number;
+  }>;
+  base: Record<string, unknown>;
+  /** Si true, se respeta BOT2_ENABLED. */
+  optional?: boolean;
+};
+
+const OP_REGIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11];
+const OP_MARCAS = [1, 6];
+
+function bagsMarcasRegiones(
+  marcas: number[],
+  regions: number[],
+): Array<{ label: string; idMarca: number; idRegion: number }> {
+  const bags: Array<{ label: string; idMarca: number; idRegion: number }> = [];
+  for (const idMarca of marcas) {
+    for (const idRegion of regions) {
+      bags.push({
+        label: `Marca${idMarca}-R${idRegion}`,
+        idMarca,
+        idRegion,
+      });
+    }
   }
-> = {
+  return bags;
+}
+
+function buildOperationalSaldoTemplates(): Record<string, SaldoTemplate> {
+  const out: Record<string, SaldoTemplate> = {};
+  for (const idCliente of listOperationalClienteIds()) {
+    const botId = saldoAuthBotForCliente(idCliente);
+    if (!botId) continue;
+    const key = `cliente${idCliente}`;
+    out[key] = {
+      name: `Cliente ${idCliente} — BotOP (marcas 1,6 × R1-9,11)`,
+      botId,
+      bags: bagsMarcasRegiones(OP_MARCAS, OP_REGIONS),
+      base: {
+        idCliente,
+        idCadena: null,
+        idSucursal: null,
+        idCaja: null,
+        nivelBolsa: 1,
+        idDeposito: null,
+      },
+    };
+  }
+  return out;
+}
+
+const TEMPLATES: Record<string, SaldoTemplate> = {
   cliente33: {
-    name: 'Cliente 33',
+    name: 'Cliente 33 — Bot 1',
     botId: 'bot1',
+    bags: [
+      { label: 'ATT — 6647271614', idMarca: 1, idRegion: 1 },
+      { label: 'Marca6-R2', idMarca: 6, idRegion: 2 },
+      { label: 'SL200 — 6144639339', idMarca: 6, idRegion: 3 },
+      { label: 'PA80 — 7221738872', idMarca: 6, idRegion: 9 },
+    ],
     base: {
       idCliente: 33,
-      idMarca: 6,
-      idRegion: 2,
       idCadena: null,
       idSucursal: null,
       idCaja: null,
@@ -32,12 +89,12 @@ const TEMPLATES: Record<
     },
   },
   cliente34: {
-    name: 'Cliente 34',
+    name: 'Cliente 34 — Bot 2',
     botId: 'bot2',
+    optional: true,
+    bags: [{ label: 'CFE', idMarca: 9, idRegion: 11 }],
     base: {
       idCliente: 34,
-      idMarca: 9,
-      idRegion: 11,
       idCadena: null,
       idSucursal: null,
       idCaja: null,
@@ -45,12 +102,14 @@ const TEMPLATES: Record<
       idDeposito: null,
     },
   },
+  ...buildOperationalSaldoTemplates(),
 };
 
 @Injectable()
 export class SaldoAsignacionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SaldoAsignacionService.name);
   private readonly timers = new Map<SaldoClientId, NodeJS.Timeout>();
+  private readonly bagIndex = new Map<SaldoClientId, number>();
   private readonly minIntervalMs: number;
   private readonly maxIntervalMs: number;
   private readonly states = new Map<SaldoClientId, SaldoAsignacionStatus>();
@@ -67,11 +126,16 @@ export class SaldoAsignacionService implements OnModuleInit, OnModuleDestroy {
       this.config.get('SALDO_MAX_INTERVAL_MS') ?? 300_000,
     );
 
-    for (const id of Object.keys(TEMPLATES) as SaldoClientId[]) {
+    const bot2Enabled =
+      (this.config.get('BOT2_ENABLED') ?? 'false').toLowerCase() === 'true';
+    for (const id of Object.keys(TEMPLATES)) {
+      const template = TEMPLATES[id];
+      this.bagIndex.set(id, 0);
       this.states.set(id, {
         id,
-        name: TEMPLATES[id].name,
-        idCliente: Number(TEMPLATES[id].base.idCliente),
+        name: template.name,
+        idCliente: Number(template.base.idCliente),
+        enabled: !template.optional || bot2Enabled,
         running: false,
         sentCount: 0,
         lastMonto: null,
@@ -86,7 +150,7 @@ export class SaldoAsignacionService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     const autoStart =
-      (this.config.get('SALDO_AUTO_START') ?? 'true').toLowerCase() !== 'false';
+      (this.config.get('SALDO_AUTO_START') ?? 'false').toLowerCase() === 'true';
     if (autoStart) {
       this.startAll();
     }
@@ -97,12 +161,30 @@ export class SaldoAsignacionService implements OnModuleInit, OnModuleDestroy {
   }
 
   getAllStatus(): SaldoAsignacionStatus[] {
-    return Array.from(this.states.values()).map((s) => ({ ...s }));
+    const bot2Enabled =
+      (this.config.get('BOT2_ENABLED') ?? 'false').toLowerCase() === 'true';
+    return Array.from(this.states.values()).map((s) => {
+      const template = TEMPLATES[s.id];
+      return {
+        ...s,
+        enabled: !template?.optional || bot2Enabled,
+      };
+    });
   }
 
   startAll(): SaldoAsignacionStatus[] {
     for (const id of this.states.keys()) {
-      this.start(id);
+      const template = TEMPLATES[id];
+      if (template?.optional) {
+        const bot2Enabled =
+          (this.config.get('BOT2_ENABLED') ?? 'false').toLowerCase() === 'true';
+        if (!bot2Enabled) continue;
+      }
+      try {
+        this.start(id);
+      } catch (e) {
+        this.logger.error(`Start saldo ${id}: ${String(e)}`);
+      }
     }
     return this.getAllStatus();
   }
@@ -116,10 +198,20 @@ export class SaldoAsignacionService implements OnModuleInit, OnModuleDestroy {
 
   start(id: SaldoClientId): SaldoAsignacionStatus {
     const state = this.require(id);
+    const template = TEMPLATES[id];
+    if (template?.optional) {
+      const bot2Enabled =
+        (this.config.get('BOT2_ENABLED') ?? 'false').toLowerCase() === 'true';
+      if (!bot2Enabled) {
+        throw new Error(`${id} está en pausa (BOT2_ENABLED=false)`);
+      }
+    }
     if (state.running) return { ...state };
     state.running = true;
     state.lastError = null;
-    this.logger.log(`Iniciando asignación saldo ${id}`);
+    this.logger.log(
+      `Iniciando asignación saldo ${id} (${template.bags.length} bolsas)`,
+    );
     this.scheduleNext(id, true);
     return { ...state };
   }
@@ -135,6 +227,10 @@ export class SaldoAsignacionService implements OnModuleInit, OnModuleDestroy {
     }
     this.logger.log(`Detenida asignación saldo ${id}`);
     return { ...state };
+  }
+
+  isKnownClient(id: string): boolean {
+    return Object.prototype.hasOwnProperty.call(TEMPLATES, id);
   }
 
   private require(id: SaldoClientId): SaldoAsignacionStatus {
@@ -174,8 +270,17 @@ export class SaldoAsignacionService implements OnModuleInit, OnModuleDestroy {
     if (!state.running) return;
 
     const template = TEMPLATES[id];
+    const idx = this.bagIndex.get(id) ?? 0;
+    const bag = template.bags[idx % template.bags.length];
+    this.bagIndex.set(id, idx + 1);
+
     const monto = this.randomMonto();
-    const payload = { ...template.base, monto };
+    const payload = {
+      ...template.base,
+      idMarca: bag.idMarca,
+      idRegion: bag.idRegion,
+      monto,
+    };
     state.lastPayload = payload;
     state.lastMonto = monto;
 
@@ -202,7 +307,7 @@ export class SaldoAsignacionService implements OnModuleInit, OnModuleDestroy {
       state.lastResult = result;
       state.lastError = null;
       this.logger.log(
-        `${id} asignarSaldo ok monto=${monto} payload=${JSON.stringify(payload)}`,
+        `${id} asignarSaldo ok bolsa=${bag.label} marca=${bag.idMarca} region=${bag.idRegion} monto=${monto}`,
       );
     } catch (error) {
       state.lastExecutedAt = new Date().toISOString();

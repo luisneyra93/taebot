@@ -25,7 +25,10 @@ export class TaeApiClient {
     return data;
   }
 
-  async generateExternalId(token: string): Promise<string> {
+  async generateExternalId(
+    token: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
     const response = await firstValueFrom(
       this.http.post(
         `${this.baseUrl}/transaccion-tae/generate/externalId`,
@@ -34,6 +37,7 @@ export class TaeApiClient {
           headers: { Authorization: `Bearer ${token}` },
           responseType: 'text',
           transformResponse: [(body) => body],
+          signal,
         },
       ),
     );
@@ -61,10 +65,12 @@ export class TaeApiClient {
   async createTransaction(
     token: string,
     body: CreateTransactionBody,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const { data } = await firstValueFrom(
       this.http.post(`${this.baseUrl}/transacciones/transaccion`, body, {
         headers: { Authorization: `Bearer ${token}` },
+        signal,
       }),
     );
     return data;
@@ -77,6 +83,20 @@ export class TaeApiClient {
     const { data } = await firstValueFrom(
       this.http.post(`${this.baseUrl}/transaccion-tae`, body, {
         headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    return data;
+  }
+
+  async listTransaccionesPorCajas(
+    token: string,
+    fechaHoraInicio: string,
+    fechaHoraFin: string,
+  ): Promise<unknown> {
+    const { data } = await firstValueFrom(
+      this.http.get(`${this.baseUrl}/transacciones/por-cajas`, {
+        headers: { Authorization: `Bearer ${token}` },
+        params: { fechaHoraInicio, fechaHoraFin },
       }),
     );
     return data;

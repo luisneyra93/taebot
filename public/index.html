@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TAEBot — Control</title>
-  <link rel="stylesheet" href="/styles.css?v=neon1" />
+  <link rel="stylesheet" href="/styles.css?v=neon18" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700&family=Share+Tech+Mono&family=Space+Grotesk:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -19,78 +19,560 @@
   </header>
 
   <main>
-    <section class="bots" id="bots-panel" aria-label="Bots"></section>
+    <nav class="tabs" role="tablist" aria-label="Secciones">
+      <button type="button" class="tab active" data-tab="scheduled">Modo Programado</button>
+      <button type="button" class="tab" data-tab="simulador">Simulador</button>
+    </nav>
 
-    <section class="saldos-wrap">
+    <!--
+    Modo Manual deshabilitado — solo vista programada.
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab" data-tab="manual">Modo Manual</button>
+      <button type="button" class="tab active" data-tab="scheduled">Modo Programado</button>
+    </nav>
+    <section id="tab-manual" class="tab-panel">…bots / switcher / saldos / tx…</section>
+    -->
+
+    <!-- Stubs mínimos (bots/tx + botones manuales de switcher/saldos) -->
+    <div id="manual-stubs" hidden aria-hidden="true">
+      <div id="bots-panel"></div>
+      <button type="button" id="btn-switcher-start"></button>
+      <button type="button" id="btn-switcher-stop"></button>
+      <button type="button" id="btn-saldo-start"></button>
+      <button type="button" id="btn-saldo-stop"></button>
+      <input type="date" id="fecha-inicio" value="2025-01-01" />
+      <input type="date" id="fecha-fin" />
+      <input type="number" id="page" value="1" />
+      <input type="number" id="limit" value="20" />
+      <p id="tx-meta"></p>
+      <p id="tx-error"></p>
+      <tbody id="tx-body"></tbody>
+    </div>
+
+    <section id="tab-scheduled" class="tab-panel active">
+    <section class="stats-card" id="stats-card" aria-label="Totales de corrida">
       <div class="tx-head">
-        <h2>Switcher de proveedores</h2>
-        <div class="filters">
-          <button type="button" id="btn-switcher-start" class="btn ok">Iniciar switcher</button>
-          <button type="button" id="btn-switcher-stop" class="btn stop">Detener switcher</button>
+        <h2>Totales de corrida</h2>
+        <span class="badge off" id="stats-mode">SIN CORRIDA</span>
+      </div>
+      <p class="muted" id="stats-meta">Inicia un bot o activa el modo programado para abrir una corrida.</p>
+
+      <div class="compare-grid" id="compare-grid">
+        <article class="compare-panel compare-bot">
+          <h3 class="compare-title">Bot (enviado)</h3>
+          <div class="compare-rows">
+            <div>
+              <span class="stats-label">Tx enviadas</span>
+              <strong class="stats-value" id="stats-tx">0</strong>
+            </div>
+            <div>
+              <span class="stats-label">Monto enviado</span>
+              <strong class="stats-value" id="stats-monto">$0</strong>
+            </div>
+            <div>
+              <span class="stats-label">Bot 1</span>
+              <span class="stats-sub" id="stats-bot1">0 tx · $0</span>
+            </div>
+            <div>
+              <span class="stats-label">Bot 2</span>
+              <span class="stats-sub" id="stats-bot2">0 tx · $0</span>
+            </div>
+            <div>
+              <span class="stats-label">Bots OP</span>
+              <span class="stats-sub" id="stats-botop">0 tx · $0</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="compare-panel compare-api">
+          <h3 class="compare-title">API por-cajas (desactivada)</h3>
+          <div class="compare-rows">
+            <div>
+              <span class="stats-label">Tx en BD</span>
+              <strong class="stats-value" id="api-tx">—</strong>
+            </div>
+            <div>
+              <span class="stats-label">Unidades TAE</span>
+              <strong class="stats-value" id="api-unidades">—</strong>
+            </div>
+            <div>
+              <span class="stats-label">Cajas</span>
+              <span class="stats-sub" id="api-cajas">—</span>
+            </div>
+            <div>
+              <span class="stats-label">Rango consultado</span>
+              <span class="stats-sub" id="api-rango">Pulsa Ver en una corrida</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="compare-panel compare-diff">
+          <h3 class="compare-title">Diferencia</h3>
+          <div class="compare-rows">
+            <div>
+              <span class="stats-label">Tx bot − API</span>
+              <strong class="stats-value" id="diff-tx">—</strong>
+            </div>
+            <div>
+              <span class="stats-label">Monto − u.TAE</span>
+              <strong class="stats-value" id="diff-monto">—</strong>
+            </div>
+            <div>
+              <span class="stats-label">Cobertura</span>
+              <span class="stats-sub" id="diff-coverage">—</span>
+            </div>
+            <div>
+              <span class="stats-label">Observación</span>
+              <span class="stats-sub" id="diff-note">Sin comparación aún</span>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <section class="gap-card http-errors-card" id="http-errors-card" hidden>
+        <div class="tx-head">
+          <h2>Errores HTTP</h2>
+          <span class="badge off" id="http-errors-badge">0</span>
+        </div>
+        <p class="muted" id="http-errors-summary">Sin errores HTTP en esta corrida.</p>
+        <div class="gap-stats" id="http-errors-stats"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Cantidad</th>
+                <th>Error</th>
+              </tr>
+            </thead>
+            <tbody id="http-errors-group-body">
+              <tr><td colspan="2" class="muted">—</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3 class="history-title">Últimos errores</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Bot</th>
+                <th>Error</th>
+                <th>Hora</th>
+              </tr>
+            </thead>
+            <tbody id="http-errors-body">
+              <tr><td colspan="3" class="muted">—</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="gap-card" id="gap-card" hidden>
+        <div class="tx-head">
+          <h2>Qué pasó con la diferencia</h2>
+          <span class="badge off" id="gap-badge">—</span>
+        </div>
+        <p class="muted" id="gap-summary">Pulsa Ver en una corrida para cruzar externalId bot vs API.</p>
+        <div class="gap-stats" id="gap-stats"></div>
+
+        <div class="gap-explain" id="gap-explain"></div>
+
+        <h3 class="history-title">Enviadas con código (00 / NA / 01 / 02 / …) que no están en por-cajas</h3>
+        <p class="muted">Todas cuentan como enviadas. Si no salen en por-cajas, el cruce por externalId no las encontró en ese rango/cajas. Agrupadas por código:</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Cantidad</th>
+                <th>Código</th>
+                <th>Mensaje típico</th>
+              </tr>
+            </thead>
+            <tbody id="gap-reject-groups">
+              <tr><td colspan="3" class="muted">—</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>External ID</th>
+                <th>Bot</th>
+                <th>Código</th>
+                <th>Monto</th>
+                <th>Mensaje</th>
+                <th>Hora</th>
+              </tr>
+            </thead>
+            <tbody id="gap-reject-body">
+              <tr><td colspan="6" class="muted">—</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="history-wrap">
+        <h3 class="history-title">Últimas corridas</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Modo</th>
+                <th>Inicio</th>
+                <th>Fin</th>
+                <th>Tx</th>
+                <th>Monto</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="stats-history">
+              <tr><td colspan="6" class="muted">Sin corridas aún.</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
-      <section class="bots" id="switcher-panel" aria-label="Switcher"></section>
     </section>
 
-    <section class="saldos-wrap">
-      <div class="tx-head">
-        <h2>Asignación de saldo</h2>
-        <div class="filters">
-          <button type="button" id="btn-saldo-start" class="btn ok">Iniciar saldos</button>
-          <button type="button" id="btn-saldo-stop" class="btn stop">Detener saldos</button>
+      <section class="saldos-wrap schedule-panel">
+        <div class="tx-head">
+          <h2>Programación automática</h2>
+          <span class="badge off" id="schedule-badge">OFF</span>
         </div>
-      </div>
-      <section class="bots" id="saldos-panel" aria-label="Saldos"></section>
+        <p class="muted" id="schedule-message">Configura hora de inicio/fin y rates. Al activar, el bot arranca solo en esa ventana.</p>
+
+        <div class="countdown-card" id="countdown-card" aria-live="polite">
+          <div class="countdown-label">Tiempo restante enviando</div>
+          <div class="countdown-value" id="sched-countdown">—:—:—</div>
+          <div class="countdown-sub" id="sched-countdown-sub">Sin envío activo</div>
+        </div>
+        <div class="schedule-alert" id="schedule-alert" hidden role="alert"></div>
+
+        <div class="schedule-form">
+          <label class="time-field">
+            Hora inicio
+            <input type="time" id="sched-start" value="09:00" step="60" />
+          </label>
+          <label class="time-field">
+            Hora fin
+            <input type="time" id="sched-end" value="18:00" step="60" />
+          </label>
+          <label>
+            Rate Bot 1 (tx/min)
+            <input type="number" id="sched-rate-bot1" min="1" value="6" />
+          </label>
+          <label>
+            Rate Bot 2 (tx/min)
+            <input type="number" id="sched-rate-bot2" min="1" value="6" />
+          </label>
+          <label>
+            Rate Bots OP (tx/min c/u)
+            <input type="number" id="sched-rate-op" min="1" value="6" />
+          </label>
+          <label class="tx-profile-field">
+            Config. transacciones Bot 1 / OP
+            <select id="tx-profile-select"></select>
+            <span class="muted" id="tx-profile-desc"></span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="sched-switcher" checked />
+            Incluir switcher
+          </label>
+          <label class="check">
+            <input type="checkbox" id="sched-saldos" checked />
+            Incluir saldos
+          </label>
+          <label class="check">
+            <input type="checkbox" id="sched-operational" checked />
+            Incluir bots operacionales (cajas BotOP)
+          </label>
+        </div>
+
+        <div class="bot-actions schedule-actions">
+          <button type="button" id="btn-sched-save" class="btn">Guardar config</button>
+          <button type="button" id="btn-sched-enable" class="btn ok">Activar programación</button>
+          <button type="button" id="btn-sched-disable" class="btn stop">Desactivar</button>
+        </div>
+
+        <div class="bot-meta schedule-meta">
+          <div>En ventana: <strong id="sched-in-window">—</strong></div>
+          <div>Ventana activa ahora: <strong id="sched-window-active">—</strong></div>
+          <div>Último inicio: <strong id="sched-last-start">—</strong></div>
+          <div>Último fin: <strong id="sched-last-stop">—</strong></div>
+        </div>
+      </section>
+
+      <section class="saldos-wrap">
+        <div class="tx-head">
+          <h2>Switcher de proveedores</h2>
+          <p class="muted sched-auto-hint">Se inicia/detiene solo con la ventana programada (si está marcado «Incluir switcher»).</p>
+        </div>
+        <section class="bots" id="switcher-panel" aria-label="Switcher"></section>
+      </section>
+
+      <section class="saldos-wrap">
+        <div class="tx-head">
+          <h2>Asignación de saldo</h2>
+          <p class="muted sched-auto-hint">Se inicia/detiene solo con la ventana programada (si está marcado «Incluir saldos»).</p>
+        </div>
+        <section class="bots" id="saldos-panel" aria-label="Saldos"></section>
+      </section>
+
+      <section class="tx" id="cajas-tx-section">
+        <div class="tx-head">
+          <h2>Transacciones por cajas</h2>
+        </div>
+        <p class="muted" id="cajas-tx-hint">Usa el botón «Ver» en Últimas corridas para listar las transacciones de esa corrida.</p>
+        <p id="cajas-tx-meta" class="muted" hidden></p>
+        <p id="cajas-tx-error" class="error" hidden></p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Caja</th>
+                <th>External ID</th>
+                <th>SKU</th>
+                <th>Unidades TAE</th>
+                <th>Monto cliente</th>
+                <th>Referencia</th>
+                <th>Código</th>
+              </tr>
+            </thead>
+            <tbody id="cajas-tx-body">
+              <tr><td colspan="8" class="muted">Sin datos. Elige una corrida.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </section>
 
-    <section class="tx">
-      <div class="tx-head">
-        <h2>Transacciones</h2>
-        <div class="filters">
-          <label>
-            Desde
-            <input type="date" id="fecha-inicio" value="2025-01-01" />
-          </label>
-          <label>
-            Hasta
-            <input type="date" id="fecha-fin" />
-          </label>
-          <label>
-            Página
-            <input type="number" id="page" min="1" value="1" />
-          </label>
-          <label>
-            Límite
-            <input type="number" id="limit" min="1" max="100" value="20" />
-          </label>
+    <section id="tab-simulador" class="tab-panel">
+      <!-- 1) Login -->
+      <section class="saldos-wrap sim-card" id="sim-login-card">
+        <div class="tx-head">
+          <h2>Simulador — Login</h2>
+          <span class="badge off" id="sim-session-badge">SIN SESIÓN</span>
         </div>
-      </div>
-      <p id="tx-meta" class="muted" hidden></p>
-      <p id="tx-error" class="error" hidden></p>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Fecha</th>
-              <th>Caja</th>
-              <th>Referencia</th>
-              <th>SKU</th>
-              <th>Marca</th>
-              <th>Monto</th>
-              <th>Id externa</th>
-              <th>TRN</th>
-              <th>Estatus</th>
-              <th>Error</th>
-            </tr>
-          </thead>
-          <tbody id="tx-body">
-            <tr><td colspan="10" class="muted">Sin datos. Pulsa Actualizar.</td></tr>
-          </tbody>
-        </table>
+        <p class="muted">
+          Autenticación contra la API de integradores
+          <code id="sim-base-url">…</code> (<code>POST /auth</code>). El token dura 12 horas.
+        </p>
+        <form class="sim-form" id="sim-login-form" autocomplete="off">
+          <label>
+            Usuario
+            <input type="text" id="sim-username" placeholder="user@gmail.com" required />
+          </label>
+          <label>
+            Contraseña
+            <input type="password" id="sim-password" placeholder="••••••••" required />
+          </label>
+          <div class="sim-actions">
+            <button type="submit" class="btn primary" id="btn-sim-login">Iniciar sesión</button>
+          </div>
+        </form>
+        <p class="error" id="sim-login-error" hidden></p>
+      </section>
+
+      <!-- 2) Simulador (visible tras login) -->
+      <div id="sim-app" hidden>
+        <section class="saldos-wrap sim-card">
+          <div class="tx-head">
+            <h2>Sesión</h2>
+            <button type="button" class="btn stop btn-sm" id="btn-sim-logout">Cerrar sesión</button>
+          </div>
+          <p class="muted" id="sim-session-info">—</p>
+        </section>
+
+        <section class="saldos-wrap sim-card">
+          <div class="tx-head">
+            <h2>Ejecutar transacción</h2>
+            <span class="badge off" id="sim-flow-badge">LISTO</span>
+          </div>
+          <p class="muted">
+            <code>POST /sale</code> responde “transacción en espera”; luego una sola
+            <code>POST /saleCheck</code> queda abierta hasta recibir 00, 01 o 99 (hasta 120 s).
+          </p>
+          <form class="sim-form" id="sim-sale-form" autocomplete="off">
+            <label class="sim-wide">
+              Caso de la matriz de pruebas
+              <select id="sim-matriz-select"></select>
+            </label>
+            <label>
+              SKU
+              <input type="text" id="sim-sku" required />
+            </label>
+            <label>
+              Monto
+              <input type="number" id="sim-monto" min="0" step="any" required />
+            </label>
+            <label>
+              Referencia
+              <input type="text" id="sim-referencia" required />
+            </label>
+            <label class="sim-wide sim-idexterna">
+              idExterna
+              <span class="sim-inline">
+                <input type="text" id="sim-idexterna" required />
+                <button type="button" class="btn btn-sm" id="btn-sim-newid">Generar</button>
+              </span>
+            </label>
+            <div class="sim-actions">
+              <button type="submit" class="btn ok" id="btn-sim-sale">Ejecutar sale + saleCheck</button>
+            </div>
+          </form>
+
+          <div class="sim-steps">
+            <div class="sim-step">
+              <h3>1 · /sale</h3>
+              <pre class="sim-json" id="sim-out-sale">—</pre>
+            </div>
+            <div class="sim-step">
+              <h3>2 · /saleCheck <span class="muted" id="sim-check-timer"></span></h3>
+              <pre class="sim-json" id="sim-out-check">—</pre>
+            </div>
+          </div>
+          <p class="error" id="sim-sale-error" hidden></p>
+        </section>
+
+        <section class="saldos-wrap sim-card">
+          <div class="tx-head">
+            <h2>Matriz de pruebas</h2>
+          </div>
+          <p class="muted">SKU, referencias y montos a usar. El monto sugerido sale del número del SKU (editable arriba).</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Id</th><th>Región</th><th>Referencia</th><th>SKU</th><th>Monto</th>
+                  <th>Tipo</th><th>Tiempo</th><th>Resultado</th><th></th>
+                </tr>
+              </thead>
+              <tbody id="sim-matriz-body">
+                <tr><td colspan="9" class="muted">Cargando…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <h3 class="sim-sub">Servicios</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Id</th><th>Referencia</th><th>SKU</th><th>Monto</th>
+                  <th>Tiempo</th><th>Resultado</th><th>Saldo si 00</th><th></th>
+                </tr>
+              </thead>
+              <tbody id="sim-servicios-body">
+                <tr><td colspan="8" class="muted">Cargando…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="tx sim-card">
+          <div class="tx-head">
+            <h2>Transacciones</h2>
+            <div class="sim-inline">
+              <input type="date" id="sim-fecha" />
+              <button type="button" class="btn btn-sm" id="btn-sim-tx">Consultar</button>
+              <button type="button" class="btn ok btn-sm" id="btn-sim-verify">Verificar</button>
+            </div>
+          </div>
+          <p class="muted" id="sim-tx-meta">Fecha de hoy (America/Mexico_City). <code>POST /transactions</code></p>
+          <p class="error" id="sim-tx-error" hidden></p>
+          <div class="sim-chips" id="sim-tx-chips"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fecha</th><th>idExterna</th><th>Referencia</th><th>SKU</th>
+                  <th>Monto</th><th>Código</th><th>Tiempo (s)</th><th>Usuario</th><th>Mensaje</th>
+                </tr>
+              </thead>
+              <tbody id="sim-tx-body">
+                <tr><td colspan="9" class="muted">Sin datos. Pulsa «Consultar».</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="saldos-wrap sim-card" id="sim-report" hidden>
+          <div class="tx-head">
+            <h2>Reporte de verificación</h2>
+            <div class="sim-inline">
+              <select id="sim-report-filter">
+                <option value="all">Todas</option>
+                <option value="problems" selected>Solo problemas</option>
+              </select>
+              <button type="button" class="btn btn-sm" id="btn-sim-report-csv">Descargar CSV</button>
+            </div>
+          </div>
+          <p class="muted" id="sim-report-meta"></p>
+          <div class="sim-chips" id="sim-report-chips"></div>
+
+          <h3 class="sim-sub">Por caso de la matriz</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Caso</th><th>Referencia</th><th>SKU</th><th>Esperado</th><th>Tx</th>
+                  <th>00</th><th>01</th><th>99</th><th>--</th><th>Otros</th>
+                  <th>% rechazo</th><th>Tiempo prom.</th><th>Fallas</th><th>Estado</th>
+                </tr>
+              </thead>
+              <tbody id="sim-report-cases"></tbody>
+            </table>
+          </div>
+
+          <h3 class="sim-sub">Detalle por transacción</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fecha</th><th>idExterna</th><th>Referencia</th><th>SKU</th><th>Monto</th>
+                  <th>Código</th><th>Tiempo</th><th>Caso</th><th>Veredicto</th><th>Motivos</th>
+                </tr>
+              </thead>
+              <tbody id="sim-report-detail"></tbody>
+            </table>
+          </div>
+          <p class="muted" id="sim-report-rules"></p>
+        </section>
       </div>
     </section>
   </main>
 
-  <script src="/app.js?v=4"></script>
+  <div class="sim-modal" id="sim-modal" hidden role="dialog" aria-modal="true" aria-labelledby="sim-modal-title">
+    <div class="sim-modal-box">
+      <div class="sim-modal-head">
+        <h2 id="sim-modal-title">Procesando transacción</h2>
+        <span class="badge on" id="sim-modal-badge">EN PROCESO</span>
+      </div>
+      <div class="sim-modal-meta" id="sim-modal-meta"></div>
+
+      <div class="sim-progress" aria-hidden="true">
+        <div class="sim-progress-bar" id="sim-modal-bar"></div>
+      </div>
+      <p class="muted sim-modal-timer" id="sim-modal-timer">0 s / 120 s</p>
+
+      <ol class="sim-timeline" id="sim-modal-log"></ol>
+
+      <div class="sim-modal-result" id="sim-modal-result" hidden>
+        <span class="sim-result-code" id="sim-modal-code">—</span>
+        <span class="sim-result-text" id="sim-modal-text"></span>
+      </div>
+
+      <details class="sim-modal-raw">
+        <summary>Respuesta completa de /saleCheck</summary>
+        <pre class="sim-json" id="sim-modal-raw">—</pre>
+      </details>
+
+      <div class="sim-modal-actions">
+        <button type="button" class="btn" id="btn-sim-modal-close">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js?v=26"></script>
+  <script src="/simulador.js?v=6"></script>
 </body>
 </html>

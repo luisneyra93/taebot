@@ -10,13 +10,18 @@ export class SwitcherController {
     return this.switcher.getStatus();
   }
 
+  @Get('history')
+  history() {
+    return this.switcher.getHistory();
+  }
+
   @Post('start')
   start() {
-    return this.switcher.start();
+    return this.switcher.startAll();
   }
 
   @Post('stop')
   stop() {
-    return this.switcher.stop();
+    return this.switcher.stopAll();
   }
 }

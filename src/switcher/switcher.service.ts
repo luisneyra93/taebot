@@ -6,136 +6,180 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { isAxiosError } from 'axios';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
 import { AuthTokenService } from '../auth/auth-token.service';
 import { TaeApiClient } from '../api/tae-api.client';
 import { BotId } from '../config/bots.config';
+import { SqliteService } from '../storage/sqlite.service';
 import {
-  SWITCHER_SETS,
+  SWITCHER_PAIRS,
+  SwitcherHistoryEntry,
+  SwitcherPairConfig,
+  SwitcherPairId,
+  SwitcherPairStatus,
   SwitcherPersistedState,
-  SwitcherSetId,
-  SwitcherStatus,
 } from './switcher.types';
+
+interface PairRuntime {
+  config: SwitcherPairConfig;
+  running: boolean;
+  activeId: number;
+  switchCount: number;
+  lastExecutedAt: string | null;
+  nextRunAt: string | null;
+  lastError: string | null;
+  lastPayloads: Array<{ Id: number; Estado: 0 | 1 }>;
+  history: SwitcherHistoryEntry[];
+  timer: NodeJS.Timeout | null;
+}
 
 @Injectable()
 export class SwitcherService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SwitcherService.name);
-  private readonly stateFile: string;
   private readonly minIntervalMs: number;
   private readonly maxIntervalMs: number;
-  private timer: NodeJS.Timeout | null = null;
-  private running = false;
-  private activeSet: SwitcherSetId = 'paso1';
-  private switchCount = 0;
-  private lastExecutedAt: string | null = null;
-  private nextRunAt: string | null = null;
-  private lastError: string | null = null;
-  private lastPayloads: Array<{ Id: number; Estado: 0 | 1 }> = [];
+  private readonly pairs = new Map<SwitcherPairId, PairRuntime>();
+  private readonly maxHistory = 100;
 
   constructor(
     private readonly auth: AuthTokenService,
     private readonly api: TaeApiClient,
     private readonly config: ConfigService,
+    private readonly db: SqliteService,
   ) {
-    this.stateFile = join(process.cwd(), 'data', 'switcher-state.json');
     this.minIntervalMs = Number(
       this.config.get('SWITCHER_MIN_INTERVAL_MS') ?? 60_000,
     );
     this.maxIntervalMs = Number(
       this.config.get('SWITCHER_MAX_INTERVAL_MS') ?? 300_000,
     );
-    this.activeSet = this.loadPersistedSet();
+
+    const persisted = this.db.getSwitcherPairs();
+    for (const config of SWITCHER_PAIRS) {
+      const activeId = persisted.pairs[config.id] ?? config.initialActiveId;
+      const history = this.db.getSwitcherHistoryForPair(config.id, this.maxHistory);
+      this.pairs.set(config.id, {
+        config,
+        running: false,
+        activeId,
+        switchCount: history.filter((h) => h.ok).length,
+        lastExecutedAt: history[0]?.at ?? null,
+        nextRunAt: null,
+        lastError: null,
+        lastPayloads: [],
+        history,
+        timer: null,
+      });
+    }
+    this.persistAll();
+  }
+
+  /** Historial reciente de todos los pares (más nuevo primero). */
+  getHistory(): SwitcherHistoryEntry[] {
+    return this.db.getSwitcherHistory(this.maxHistory * SWITCHER_PAIRS.length);
   }
 
   onModuleInit(): void {
     const autoStart =
-      (this.config.get('SWITCHER_AUTO_START') ?? 'true').toLowerCase() !==
-      'false';
+      (this.config.get('SWITCHER_AUTO_START') ?? 'false').toLowerCase() ===
+      'true';
     if (autoStart) {
-      this.start();
+      this.startAll();
     }
   }
 
   onModuleDestroy(): void {
-    this.stop();
+    this.stopAll();
   }
 
-  getStatus(): SwitcherStatus {
-    const set = SWITCHER_SETS[this.activeSet];
+  getStatus(): SwitcherPairStatus[] {
+    return Array.from(this.pairs.values()).map((pair) => this.toStatus(pair));
+  }
+
+  startAll(): SwitcherPairStatus[] {
+    const bot2Enabled =
+      (this.config.get('BOT2_ENABLED') ?? 'false').toLowerCase() === 'true';
+    for (const id of this.pairs.keys()) {
+      if (id === 'servicios' && !bot2Enabled) continue;
+      this.start(id);
+    }
+    return this.getStatus();
+  }
+
+  stopAll(): SwitcherPairStatus[] {
+    for (const id of this.pairs.keys()) {
+      this.stop(id);
+    }
+    return this.getStatus();
+  }
+
+  start(id: SwitcherPairId): SwitcherPairStatus {
+    const pair = this.require(id);
+    const bot2Enabled =
+      (this.config.get('BOT2_ENABLED') ?? 'false').toLowerCase() === 'true';
+    if (id === 'servicios' && !bot2Enabled) {
+      throw new Error('Switcher servicios está en pausa (BOT2_ENABLED=false)');
+    }
+    if (pair.running) return this.toStatus(pair);
+    pair.running = true;
+    pair.lastError = null;
+    this.logger.log(
+      `Switcher ${id} iniciado. Activo=${pair.activeId} inactivo=${this.inactiveOf(pair)}`,
+    );
+    this.scheduleNext(id);
+    return this.toStatus(pair);
+  }
+
+  stop(id: SwitcherPairId): SwitcherPairStatus {
+    const pair = this.require(id);
+    pair.running = false;
+    pair.nextRunAt = null;
+    if (pair.timer) {
+      clearTimeout(pair.timer);
+      pair.timer = null;
+    }
+    this.logger.log(`Switcher ${id} detenido`);
+    return this.toStatus(pair);
+  }
+
+  private toStatus(pair: PairRuntime): SwitcherPairStatus {
+    const bot2Enabled =
+      (this.config.get('BOT2_ENABLED') ?? 'false').toLowerCase() === 'true';
+    const enabled = pair.config.id !== 'servicios' || bot2Enabled;
     return {
-      running: this.running,
-      activeSet: this.activeSet,
-      activeLabel: set.label,
-      taeActiveId: set.taeId,
-      serviciosActiveId: set.serviciosId,
-      switchCount: this.switchCount,
-      lastExecutedAt: this.lastExecutedAt,
-      nextRunAt: this.nextRunAt,
-      lastError: this.lastError,
-      lastPayloads: [...this.lastPayloads],
+      id: pair.config.id,
+      label: pair.config.label,
+      enabled,
+      running: pair.running,
+      activeId: pair.activeId,
+      inactiveId: this.inactiveOf(pair),
+      switchCount: pair.switchCount,
+      lastExecutedAt: pair.lastExecutedAt,
+      nextRunAt: pair.nextRunAt,
+      lastError: pair.lastError,
+      lastPayloads: [...pair.lastPayloads],
+      history: [...pair.history],
     };
   }
 
-  start(): SwitcherStatus {
-    if (this.running) return this.getStatus();
-    this.running = true;
-    this.lastError = null;
-    this.logger.log(
-      `Switcher iniciado. Activo ahora: ${this.activeSet} (TAE ${SWITCHER_SETS[this.activeSet].taeId} / Servicios ${SWITCHER_SETS[this.activeSet].serviciosId})`,
-    );
-    this.scheduleNext();
-    return this.getStatus();
+  private require(id: SwitcherPairId): PairRuntime {
+    const pair = this.pairs.get(id);
+    if (!pair) throw new Error(`Switcher desconocido: ${id}`);
+    return pair;
   }
 
-  stop(): SwitcherStatus {
-    this.running = false;
-    this.nextRunAt = null;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
+  private inactiveOf(pair: PairRuntime): number {
+    const { initialActiveId, initialInactiveId } = pair.config;
+    return pair.activeId === initialActiveId
+      ? initialInactiveId
+      : initialActiveId;
+  }
+
+  private persistAll(): void {
+    const pairs = {} as Record<SwitcherPairId, number>;
+    for (const [id, pair] of this.pairs.entries()) {
+      pairs[id] = pair.activeId;
     }
-    this.logger.log('Switcher detenido');
-    return this.getStatus();
-  }
-
-  private loadPersistedSet(): SwitcherSetId {
-    try {
-      if (!existsSync(this.stateFile)) {
-        this.persistSet('paso1');
-        this.logger.log('Sin estado previo: se asume paso 1 activo (ids 12 y 13)');
-        return 'paso1';
-      }
-      const raw = JSON.parse(
-        readFileSync(this.stateFile, 'utf8'),
-      ) as SwitcherPersistedState;
-      if (raw?.activeSet === 'paso1' || raw?.activeSet === 'paso3') {
-        this.logger.log(`Estado switcher restaurado: ${raw.activeSet}`);
-        return raw.activeSet;
-      }
-    } catch (error) {
-      this.logger.warn(
-        `No se pudo leer ${this.stateFile}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    }
-    this.persistSet('paso1');
-    return 'paso1';
-  }
-
-  private persistSet(activeSet: SwitcherSetId): void {
-    const dir = dirname(this.stateFile);
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      this.stateFile,
-      JSON.stringify({ activeSet } satisfies SwitcherPersistedState, null, 2),
-      'utf8',
-    );
-  }
-
-  private otherSet(current: SwitcherSetId): SwitcherSetId {
-    return current === 'paso1' ? 'paso3' : 'paso1';
+    this.db.saveSwitcherPairs({ pairs } satisfies SwitcherPersistedState);
   }
 
   private randomDelayMs(): number {
@@ -144,64 +188,80 @@ export class SwitcherService implements OnModuleInit, OnModuleDestroy {
     return Math.floor(Math.random() * (max - min + 1)) + min;
   }
 
-  private scheduleNext(): void {
-    if (this.timer) clearTimeout(this.timer);
-    if (!this.running) return;
+  private scheduleNext(id: SwitcherPairId): void {
+    const pair = this.require(id);
+    if (pair.timer) clearTimeout(pair.timer);
+    if (!pair.running) return;
 
     const delay = this.randomDelayMs();
-    this.nextRunAt = new Date(Date.now() + delay).toISOString();
-    this.timer = setTimeout(() => {
-      void this.tick();
+    pair.nextRunAt = new Date(Date.now() + delay).toISOString();
+    pair.timer = setTimeout(() => {
+      void this.tick(id);
     }, delay);
   }
 
-  private async tick(): Promise<void> {
-    if (!this.running) return;
+  private async tick(id: SwitcherPairId): Promise<void> {
+    const pair = this.require(id);
+    if (!pair.running) return;
 
-    const from = this.activeSet;
-    const to = this.otherSet(from);
-    const deactivate = SWITCHER_SETS[from];
-    const activate = SWITCHER_SETS[to];
+    const from = pair.activeId;
+    const to = this.inactiveOf(pair);
+    const botId = pair.config.botId;
 
-    const payloads: Array<{
-      id: number;
-      estado: 0 | 1;
-      botId: BotId;
-    }> = [
-      { id: deactivate.taeId, estado: 0, botId: 'bot1' },
-      { id: deactivate.serviciosId, estado: 0, botId: 'bot2' },
-      { id: activate.taeId, estado: 1, botId: 'bot1' },
-      { id: activate.serviciosId, estado: 1, botId: 'bot2' },
+    const payloads = [
+      { id: from, estado: 0 as const, botId },
+      { id: to, estado: 1 as const, botId },
     ];
-
-    this.lastPayloads = payloads.map((p) => ({ Id: p.id, Estado: p.estado }));
+    pair.lastPayloads = payloads.map((p) => ({ Id: p.id, Estado: p.estado }));
     this.logger.log(
-      `Switch ${from} → ${to}: ${JSON.stringify(this.lastPayloads)}`,
+      `Switch ${id}: ${from}→off, ${to}→on payload=${JSON.stringify(pair.lastPayloads)}`,
     );
 
     try {
-      const results: unknown[] = [];
       for (const item of payloads) {
-        results.push(
-          await this.putEstatus(item.botId, item.id, item.estado),
-        );
+        await this.putEstatus(item.botId, item.id, item.estado);
       }
-
-      this.activeSet = to;
-      this.persistSet(to);
-      this.switchCount += 1;
-      this.lastExecutedAt = new Date().toISOString();
-      this.lastError = null;
-      this.logger.log(
-        `Switch ok. Ahora activo ${to} (TAE ${activate.taeId} / Servicios ${activate.serviciosId}) results=${JSON.stringify(results)}`,
-      );
+      pair.activeId = to;
+      pair.switchCount += 1;
+      pair.lastExecutedAt = new Date().toISOString();
+      pair.lastError = null;
+      this.pushHistory(pair, {
+        at: pair.lastExecutedAt,
+        pairId: id,
+        fromId: from,
+        toId: to,
+        ok: true,
+      });
+      this.persistAll();
+      this.logger.log(`Switch ${id} ok. Activo ahora=${to}`);
     } catch (error) {
-      this.lastExecutedAt = new Date().toISOString();
-      this.lastError = this.formatError(error);
-      this.logger.error(`Switch falló, se mantiene ${from}: ${this.lastError}`);
+      pair.lastExecutedAt = new Date().toISOString();
+      pair.lastError = this.formatError(error);
+      this.pushHistory(pair, {
+        at: pair.lastExecutedAt,
+        pairId: id,
+        fromId: from,
+        toId: to,
+        ok: false,
+        error: pair.lastError,
+      });
+      this.logger.error(
+        `Switch ${id} falló, se mantiene ${from}: ${pair.lastError}`,
+      );
     }
 
-    this.scheduleNext();
+    this.scheduleNext(id);
+  }
+
+  private pushHistory(
+    pair: PairRuntime,
+    entry: SwitcherHistoryEntry,
+  ): void {
+    pair.history.unshift(entry);
+    if (pair.history.length > this.maxHistory) {
+      pair.history.length = this.maxHistory;
+    }
+    this.db.appendSwitcherHistory(entry, this.maxHistory);
   }
 
   private async putEstatus(

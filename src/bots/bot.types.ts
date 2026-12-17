@@ -1,8 +1,9 @@
-import { BotId } from '../config/bots.config';
+import { BotId, Bot1ProductId, TxProfileId } from '../config/bots.config';
 
 export interface BotStatus {
   id: BotId;
   name: string;
+  enabled: boolean;
   running: boolean;
   ratePerMinute: number;
   sentCount: number;
@@ -10,6 +11,21 @@ export interface BotStatus {
   lastResult: unknown;
   lastPayload: CreateTransactionBody | null;
   lastSentAt: string | null;
+}
+
+export interface TxProfilesStatus {
+  activeId: TxProfileId;
+  profiles: Array<{
+    id: TxProfileId;
+    name: string;
+    description: string;
+    products: Array<{
+      id: Bot1ProductId;
+      label: string;
+      referencia: string;
+      skus: Array<{ sku: string; monto: number }>;
+    }>;
+  }>;
 }
 
 export interface CreateTransactionBody {
